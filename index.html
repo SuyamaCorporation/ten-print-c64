@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>10 PRINT パターン — アプリ工場 #197</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { font-family: -apple-system, "Hiragino Sans", "Yu Gothic", sans-serif; }
+  canvas { display: block; border-radius: 8px; box-shadow: 0 10px 30px rgba(0,0,0,0.5); }
+  input[type="range"] { accent-color: #22d3ee; }
+  .mono { font-family: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, monospace; }
+</style>
+</head>
+<body class="min-h-screen bg-gradient-to-br from-slate-950 via-blue-950 to-indigo-950 text-cyan-50">
+
+<header class="text-center py-8 px-4">
+  <h1 class="text-4xl md:text-5xl font-bold mb-3 drop-shadow-lg">▚ 10 PRINT パターン</h1>
+  <p class="text-cyan-200 text-lg mono">10 PRINT CHR$(205.5+RND(1)); : GOTO 10 — 8bit 触発のメイズ</p>
+  <div class="mt-2 inline-block text-xs bg-white/15 px-3 py-1 rounded-full">アプリ工場 #197</div>
+</header>
+
+<main class="max-w-5xl mx-auto px-4 py-4">
+  <div class="grid md:grid-cols-[600px_1fr] gap-6">
+    <section class="flex flex-col items-center">
+      <canvas id="cv" width="600" height="600" aria-label="10 PRINT パターン描画" title="クリックで現在の seed を固定/解除"></canvas>
+      <div id="seedInfo" class="mt-2 text-xs mono text-cyan-300/80">seed: --</div>
+      <div class="mt-3 flex flex-wrap gap-2 justify-center">
+        <button id="regen" class="px-4 py-2 bg-cyan-600 hover:bg-cyan-500 text-white font-bold rounded-lg shadow" aria-label="再生成">⟳ 再生成</button>
+        <button id="lock" class="px-4 py-2 bg-slate-700 hover:bg-slate-600 text-white rounded-lg shadow" aria-label="seed 固定">🔒 seed 固定</button>
+      </div>
+    </section>
+
+    <aside class="space-y-4">
+      <div class="bg-slate-800/70 backdrop-blur rounded-2xl shadow-xl p-5">
+        <h2 class="text-lg font-bold mb-3">⚙️ パラメータ</h2>
+        <label class="block mb-3 text-sm">
+          セルサイズ: <span id="csVal" class="font-mono text-cyan-300">20</span>px
+          <input id="cs" type="range" min="6" max="60" step="2" value="20" class="w-full" aria-label="セルサイズ">
+        </label>
+        <label class="block mb-3 text-sm">
+          色相: <span id="huVal" class="font-mono text-cyan-300">180</span>°
+          <input id="hu" type="range" min="0" max="360" step="1" value="180" class="w-full" aria-label="色相">
+        </label>
+        <label class="block mb-3 text-sm">
+          速度: <span id="spVal" class="font-mono text-cyan-300">8</span> cells/frame
+          <input id="sp" type="range" min="0" max="60" step="1" value="8" class="w-full" aria-label="アニメーション速度（0=即時）">
+        </label>
+        <label class="block mb-1 text-sm">
+          線幅: <span id="lwVal" class="font-mono text-cyan-300">2.5</span>
+          <input id="lw" type="range" min="1" max="6" step="0.5" value="2.5" class="w-full" aria-label="線幅">
+        </label>
+      </div>
+
+      <div class="bg-slate-800/70 backdrop-blur rounded-2xl shadow-xl p-5">
+        <h2 class="text-lg font-bold mb-3">🎨 配色プリセット</h2>
+        <div class="grid grid-cols-1 gap-2" id="presets"></div>
+      </div>
+
+      <div class="bg-slate-800/70 backdrop-blur rounded-2xl shadow-xl p-4 text-xs text-cyan-100/80 mono">
+        <p>各セルにランダムで斜線 / または \ を描画。Commodore 64 の伝説的 1 行プログラム触発。</p>
+      </div>
+    </aside>
+  </div>
+</main>
+
+<footer class="text-center text-cyan-100/60 text-sm py-8">アプリ工場 #197 · MIT License · Commodore 64 触発</footer>
+
+<script>
+(() => {
+  const STORAGE_KEY = 'app-factory-ten-print-c64-v1';
+  const cv = document.getElementById('cv');
+  const ctx = cv.getContext('2d');
+  if (!ctx) return;
+  const W = cv.width, H = cv.height;
+
+  const PRESETS = [
+    { name: '🟢 C64 グリーン', bg: '#0a2a0a', fg: '#37e832', hue: 130 },
+    { name: '🔵 C64 ブルー', bg: '#1010b0', fg: '#7d7dff', hue: 230 },
+    { name: '🟣 マゼンタ', bg: '#1a0a2a', fg: '#ff6bd6', hue: 310 },
+    { name: '🟠 アンバー', bg: '#1a0a00', fg: '#ffb830', hue: 35 },
+    { name: '⚪ モノクロ', bg: '#0a0a0a', fg: '#e6e6e6', hue: 0 },
+    { name: '🌈 虹（色相連動）', bg: '#0a0a14', fg: 'auto', hue: -1 }
+  ];
+
+  const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+  let cellSize = saved.cellSize ?? 20;
+  let hue = saved.hue ?? 180;
+  let speed = saved.speed ?? 8;
+  let lineWidth = saved.lineWidth ?? 2.5;
+  let presetIdx = saved.presetIdx ?? 0;
+  let seed = saved.seed ?? Math.floor(Math.random() * 1e9);
+  let locked = saved.locked ?? false;
+
+  const $ = (id) => document.getElementById(id);
+  const csEl = $('cs'), huEl = $('hu'), spEl = $('sp'), lwEl = $('lw');
+  const csVal = $('csVal'), huVal = $('huVal'), spVal = $('spVal'), lwVal = $('lwVal');
+  const seedInfo = $('seedInfo'), lockBtn = $('lock');
+
+  csEl.value = cellSize; huEl.value = hue; spEl.value = speed; lwEl.value = lineWidth;
+  updateLabels();
+  updateLockBtn();
+
+  function updateLabels() {
+    csVal.textContent = cellSize;
+    huVal.textContent = hue;
+    spVal.textContent = speed;
+    lwVal.textContent = lineWidth;
+  }
+  function updateLockBtn() {
+    lockBtn.textContent = locked ? '🔓 解除' : '🔒 seed 固定';
+    lockBtn.className = 'px-4 py-2 ' + (locked ? 'bg-amber-600 hover:bg-amber-500' : 'bg-slate-700 hover:bg-slate-600') + ' text-white rounded-lg shadow';
+    seedInfo.textContent = 'seed: ' + (locked ? '🔒 ' : '') + seed;
+  }
+  function save() {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ cellSize, hue, speed, lineWidth, presetIdx, seed, locked }));
+  }
+
+  // Mulberry32 PRNG for reproducible seed
+  function mulberry32(a) {
+    return function() {
+      a |= 0; a = a + 0x6D2B79F5 | 0;
+      let t = a;
+      t = Math.imul(t ^ t >>> 15, t | 1);
+      t ^= t + Math.imul(t ^ t >>> 7, t | 61);
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+
+  let rafId = null;
+  let cells = [];
+  let drawIdx = 0;
+  let preset = PRESETS[presetIdx];
+
+  function buildCells() {
+    const cols = Math.ceil(W / cellSize);
+    const rows = Math.ceil(H / cellSize);
+    const rng = mulberry32(seed);
+    cells = [];
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        cells.push({ x: c * cellSize, y: r * cellSize, dir: rng() < 0.5 ? 0 : 1 });
+      }
+    }
+  }
+
+  function drawCell(cell) {
+    const x = cell.x, y = cell.y, s = cellSize;
+    ctx.beginPath();
+    if (cell.dir === 0) {
+      ctx.moveTo(x, y + s);
+      ctx.lineTo(x + s, y);
+    } else {
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + s, y + s);
+    }
+    ctx.stroke();
+  }
+
+  function fgColor() {
+    if (preset.fg === 'auto') return `hsl(${hue}, 80%, 60%)`;
+    // Tint preset color by hue offset by mixing with hue-based hsl
+    return preset.fg;
+  }
+
+  function fullDraw() {
+    if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+    preset = PRESETS[presetIdx];
+    ctx.fillStyle = preset.bg;
+    ctx.fillRect(0, 0, W, H);
+    ctx.lineWidth = lineWidth;
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = fgColor();
+    drawIdx = 0;
+
+    if (speed <= 0) {
+      for (const c of cells) drawCell(c);
+      drawIdx = cells.length;
+      save();
+      return;
+    }
+    step();
+  }
+
+  function step() {
+    const end = Math.min(drawIdx + speed, cells.length);
+    ctx.strokeStyle = fgColor();
+    for (let i = drawIdx; i < end; i++) drawCell(cells[i]);
+    drawIdx = end;
+    if (drawIdx < cells.length) {
+      rafId = requestAnimationFrame(step);
+    } else {
+      rafId = null;
+      save();
+    }
+  }
+
+  function regenerate() {
+    if (!locked) seed = Math.floor(Math.random() * 1e9);
+    buildCells();
+    fullDraw();
+    updateLockBtn();
+  }
+
+  csEl.addEventListener('input', () => { cellSize = +csEl.value; updateLabels(); buildCells(); fullDraw(); });
+  huEl.addEventListener('input', () => { hue = +huEl.value; updateLabels(); fullDraw(); });
+  spEl.addEventListener('input', () => { speed = +spEl.value; updateLabels(); fullDraw(); });
+  lwEl.addEventListener('input', () => { lineWidth = +lwEl.value; updateLabels(); fullDraw(); });
+
+  $('regen').addEventListener('click', regenerate);
+  lockBtn.addEventListener('click', () => { locked = !locked; updateLockBtn(); save(); });
+  cv.addEventListener('click', () => { locked = !locked; updateLockBtn(); save(); });
+
+  const presetsEl = $('presets');
+  function updatePresetButtons() {
+    [...presetsEl.children].forEach((b, i) => {
+      b.className = 'text-left px-3 py-2 rounded-lg font-bold text-sm transition ' +
+        (i === presetIdx ? 'bg-cyan-500 text-white' : 'bg-slate-700 hover:bg-cyan-700 text-cyan-100');
+    });
+  }
+  PRESETS.forEach((p, i) => {
+    const b = document.createElement('button');
+    b.textContent = p.name;
+    b.setAttribute('aria-label', `配色: ${p.name}`);
+    b.addEventListener('click', () => {
+      presetIdx = i;
+      preset = p;
+      if (p.hue >= 0) { hue = p.hue; huEl.value = hue; updateLabels(); }
+      updatePresetButtons();
+      fullDraw();
+    });
+    presetsEl.appendChild(b);
+  });
+  updatePresetButtons();
+
+  buildCells();
+  fullDraw();
+})();
+</script>
+</body>
+</html>
